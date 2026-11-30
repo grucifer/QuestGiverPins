@@ -22,6 +22,8 @@ local function newFrame()
   local f = { scripts = {}, shown = true, w = 140 }
   function f:RegisterEvent() end
   function f:SetScript(k, fn) self.scripts[k] = fn end
+  function f:GetScript(k) return self.scripts[k] end
+  function f:HookScript(k, fn) local old = self.scripts[k] self.scripts[k] = function(...) if old then old(...) end fn(...) end end
   function f:SetFrameStrata() end function f:SetFrameLevel(l) self.level = l end function f:GetFrameStrata() return "LOW" end
   function f:GetFrameLevel() return self.level or 2000 end function f:EnableMouse() end
   function f:SetFixedFrameLevel(v) self.fixed = v end function f:IsMouseOver() return true end
@@ -49,7 +51,18 @@ function WorldMapFrame:GetMapID() return self.mapID end
 function WorldMapFrame:RemoveAllPinsByTemplate(t) assert(self.pinPools[t], "no pool for " .. tostring(t)) self.pinPools[t]:ReleaseAll() wipe(self.pins) end
 function WorldMapFrame:AcquirePin(t, info)
   local pool = assert(self.pinPools[t], "AcquirePin: no pool and no template named " .. tostring(t))
-  local pin = pool:Acquire()
+  local pin, newPin = pool:Acquire()
+  pin.pinTemplate = t
+  pin.owningMap = self
+  if newPin then
+    -- Blizzard_MapCanvas: new pins must not bring their own motion scripts
+    assert(pin:GetScript("OnEnter") == nil, "assertion failed! (OnEnter)")
+    assert(pin:GetScript("OnLeave") == nil, "assertion failed! (OnLeave)")
+    pin:SetScript("OnMouseUp", MapCanvasPinMixin.OnMouseUp)      -- nil on Forever-like stub
+    pin:SetScript("OnMouseDown", MapCanvasPinMixin.OnMouseDown)
+    pin:SetScript("OnEnter", MapCanvasPinMixin.OnMouseEnter)
+    pin:SetScript("OnLeave", MapCanvasPinMixin.OnMouseLeave)
+  end
   pin.level = 2000
   pin:OnAcquired(info)
   for k, v in pairs(info) do pin[k] = v end  -- convenience for tests
@@ -269,6 +282,27 @@ n1 = L.execute("local n = 0 for _ in WorldMapFrame.pinPools['QuestGiverPinsMapPi
 L.execute("WorldMapFrame.providers[1]:RefreshAllData()")
 n2 = L.execute("local p = WorldMapFrame.pinPools['QuestGiverPinsMapPinTemplate'] local n = 0 for _ in p:EnumerateActive() do n = n + 1 end return n, #p.inactive")
 check(n1 == n2[0] and n2[1] == 0 or n1 == n2[0], "pins are reused across refreshes (%d active)" % n1)
+
+# 6d. map installs do-nothing base handlers as scripts: hover + click must still work
+L, ns = setup(1, 1, 1, "Alliance")
+L.execute("""
+  MapCanvasPinMixin.OnMouseEnter = function() end
+  MapCanvasPinMixin.OnMouseLeave = function() end
+  MapCanvasPinMixin.OnMouseUp = function() end
+  MapCanvasPinMixin.OnMouseDown = function() end
+  WAYPOINT = nil
+  C_Map.CanSetUserWaypointOnMap = function() return true end
+  C_Map.SetUserWaypoint = function(p) WAYPOINT = p end
+  UiMapPoint = { CreateFromCoordinates = function(m, x, y) return { m = m, x = x, y = y } end }
+  WorldMapFrame.mapID = 1429 WorldMapFrame.shown = true WorldMapFrame.providers[1]:RefreshAllData()
+  WorldMapFrame.providers[1]:RefreshAllData()  -- reuse pins: must not stack hooks
+  local pin = WorldMapFrame.pins[1]
+  wipe(GameTooltip.lines)
+  pin.scripts.OnEnter(pin)
+  pin.scripts.OnMouseUp(pin, "LeftButton")
+""")
+check(L.execute("return #GameTooltip.lines") > 0, "tooltip works with base do-nothing scripts")
+check(L.execute("return WAYPOINT and WAYPOINT.m") == 1429, "click works with base do-nothing scripts")
 
 # 7. slash command
 L.execute("SlashCmdList.QUESTGIVERPINS('minimap')")

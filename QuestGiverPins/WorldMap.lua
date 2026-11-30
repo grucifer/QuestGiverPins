@@ -20,7 +20,7 @@ end
 
 function PinMixin:OnAcquired(info)
     self.info = info
-    ns.AttachPinScripts(self)
+    ns.EnsurePinScripts(self)
     -- a pin lifted for OpenMap earlier goes back to normal frame-level handling
     if self.qgpLifted and self.SetFixedFrameLevel and not InCombatLockdown() then
         self:SetFixedFrameLevel(false)
@@ -69,16 +69,30 @@ local function OnLeaveScript(self) self:OnMouseLeave() end
 local function OnMouseDownScript(self, button) self:OnMouseDown(button) end
 local function OnMouseUpScript(self, button) self:OnMouseUp(button) end
 
--- (Re)attach our scripts: called on creation and on every acquire, in case the map's
--- AcquirePin swaps in handlers of its own that Forever doesn't define.
-local function AttachScripts(pin)
-    pin:EnableMouse(true)
-    pin:SetScript("OnEnter", OnEnterScript)
-    pin:SetScript("OnLeave", OnLeaveScript)
-    pin:SetScript("OnMouseDown", OnMouseDownScript)
-    pin:SetScript("OnMouseUp", OnMouseUpScript)
+-- The map's AcquirePin asserts that a NEW pin has no OnEnter/OnLeave script, then installs its
+-- own mouse scripts. So pins are created without scripts, and once the map is done (OnAcquired
+-- runs last) each script is checked once per pin: empty -> ours; already our method -> keep;
+-- anything else (e.g. a do-nothing base handler) -> ours hooked on after it.
+local SCRIPTS = {
+    { "OnEnter", "OnMouseEnter", OnEnterScript },
+    { "OnLeave", "OnMouseLeave", OnLeaveScript },
+    { "OnMouseDown", "OnMouseDown", OnMouseDownScript },
+    { "OnMouseUp", "OnMouseUp", OnMouseUpScript },
+}
+local function EnsureScripts(pin)
+    if pin.qgpScriptsChecked then return end
+    pin.qgpScriptsChecked = true
+    for _, s in ipairs(SCRIPTS) do
+        local script, method, ours = s[1], s[2], s[3]
+        local current = pin:GetScript(script)
+        if not current then
+            pin:SetScript(script, ours)
+        elseif current ~= pin[method] and current ~= ours then
+            pin:HookScript(script, ours)
+        end
+    end
 end
-ns.AttachPinScripts = AttachScripts
+ns.EnsurePinScripts = EnsureScripts
 
 local function CreatePin(map)
     local pin = CreateFrame("Frame", nil, map:GetCanvas())
@@ -86,7 +100,7 @@ local function CreatePin(map)
     pin:SetSize(16, 16)
     pin.Icon = pin:CreateTexture(nil, "ARTWORK")
     pin.Icon:SetAllPoints()
-    AttachScripts(pin)
+    pin:EnableMouse(true) -- no scripts here: see EnsureScripts
     pin:OnLoad()
     return pin
 end
