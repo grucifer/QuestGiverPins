@@ -6,16 +6,21 @@ local _, ns = ...
 local TEMPLATE = "QuestGiverPinsMapPinTemplate"
 local abs = math.abs
 
-QuestGiverPinsMapPinMixin = CreateFromMixins(MapCanvasPinMixin)
+-- Pins are built in Lua instead of from an XML template: Forever's client has no
+-- MapCanvasPinTemplate to inherit from. Like HereBeDragons-Pins (which Questie uses), we hand
+-- the map our own pin pool, so the map never looks up a template by name.
+local PinMixin = CreateFromMixins(MapCanvasPinMixin or {})
+ns.PinMixin = PinMixin
 
-function QuestGiverPinsMapPinMixin:OnLoad()
+function PinMixin:OnLoad()
     if self.SetScalingLimits then
         self:SetScalingLimits(1, 1.0, 1.2)
     end
 end
 
-function QuestGiverPinsMapPinMixin:OnAcquired(info)
+function PinMixin:OnAcquired(info)
     self.info = info
+    ns.AttachPinScripts(self)
     -- a pin lifted for OpenMap earlier goes back to normal frame-level handling
     if self.qgpLifted and self.SetFixedFrameLevel and not InCombatLockdown() then
         self:SetFixedFrameLevel(false)
@@ -29,25 +34,23 @@ function QuestGiverPinsMapPinMixin:OnAcquired(info)
     self:SetPosition(info.x, info.y)
 end
 
-function QuestGiverPinsMapPinMixin:OnMouseEnter()
-    ns.ShowTooltip(self, self.info.giver, true)
+function PinMixin:OnMouseEnter()
+    if self.info then ns.ShowTooltip(self, self.info.giver, true) end
 end
 
-function QuestGiverPinsMapPinMixin:OnMouseLeave()
+function PinMixin:OnMouseLeave()
     GameTooltip:Hide()
 end
 
--- MapCanvasPinTemplate's OnMouseDown/OnMouseUp scripts call these methods, but Forever's
--- MapCanvasPinMixin may not define them ("attempt to call method 'OnMouseUp' (a nil value)").
--- Use the game's handlers when they exist; otherwise handle the click ourselves.
-local baseMouseDown = MapCanvasPinMixin.OnMouseDown
-local baseMouseUp = MapCanvasPinMixin.OnMouseUp
+-- Use the game's mouse handlers when it has them (map panning etc.), then handle our click.
+local baseMouseDown = MapCanvasPinMixin and MapCanvasPinMixin.OnMouseDown
+local baseMouseUp = MapCanvasPinMixin and MapCanvasPinMixin.OnMouseUp
 
-function QuestGiverPinsMapPinMixin:OnMouseDown(button, ...)
+function PinMixin:OnMouseDown(button, ...)
     if baseMouseDown then baseMouseDown(self, button, ...) end
 end
 
-function QuestGiverPinsMapPinMixin:OnMouseUp(button, ...)
+function PinMixin:OnMouseUp(button, ...)
     if baseMouseUp then baseMouseUp(self, button, ...) end
     -- setting the same waypoint twice is harmless if the base handler already did it
     if self:IsMouseOver() then
@@ -55,16 +58,91 @@ function QuestGiverPinsMapPinMixin:OnMouseUp(button, ...)
     end
 end
 
-function QuestGiverPinsMapPinMixin:OnMouseClickAction(button)
+function PinMixin:OnMouseClickAction(button)
     if button == "LeftButton" and self.info then
         ns.SetWaypoint(self.info.wpMap, self.info.wpX, self.info.wpY)
+    end
+end
+
+local function OnEnterScript(self) self:OnMouseEnter() end
+local function OnLeaveScript(self) self:OnMouseLeave() end
+local function OnMouseDownScript(self, button) self:OnMouseDown(button) end
+local function OnMouseUpScript(self, button) self:OnMouseUp(button) end
+
+-- (Re)attach our scripts: called on creation and on every acquire, in case the map's
+-- AcquirePin swaps in handlers of its own that Forever doesn't define.
+local function AttachScripts(pin)
+    pin:EnableMouse(true)
+    pin:SetScript("OnEnter", OnEnterScript)
+    pin:SetScript("OnLeave", OnLeaveScript)
+    pin:SetScript("OnMouseDown", OnMouseDownScript)
+    pin:SetScript("OnMouseUp", OnMouseUpScript)
+end
+ns.AttachPinScripts = AttachScripts
+
+local function CreatePin(map)
+    local pin = CreateFrame("Frame", nil, map:GetCanvas())
+    Mixin(pin, PinMixin)
+    pin:SetSize(16, 16)
+    pin.Icon = pin:CreateTexture(nil, "ARTWORK")
+    pin.Icon:SetAllPoints()
+    AttachScripts(pin)
+    pin:OnLoad()
+    return pin
+end
+
+-- A minimal frame pool with the methods MapCanvas calls on map.pinPools[template].
+local function NewPinPool(map)
+    local pool = { active = {}, inactive = {} }
+    function pool:Acquire()
+        local pin = table.remove(self.inactive)
+        local isNew = false
+        if not pin then
+            pin = CreatePin(map)
+            isNew = true
+        end
+        self.active[pin] = true
+        pin:Show()
+        return pin, isNew
+    end
+    function pool:Release(pin)
+        if not self.active[pin] then return false end
+        self.active[pin] = nil
+        pin:Hide()
+        pin:ClearAllPoints()
+        pin.info = nil
+        if pin.OnReleased then pin:OnReleased() end
+        self.inactive[#self.inactive + 1] = pin
+        return true
+    end
+    function pool:ReleaseAll()
+        local list = {}
+        for pin in pairs(self.active) do list[#list + 1] = pin end
+        for _, pin in ipairs(list) do self:Release(pin) end
+    end
+    function pool:EnumerateActive() return pairs(self.active) end
+    function pool:GetNextActive(current) return (next(self.active, current)) end
+    function pool:IsActive(pin) return self.active[pin] ~= nil end
+    function pool:GetNumActive()
+        local n = 0
+        for _ in pairs(self.active) do n = n + 1 end
+        return n
+    end
+    return pool
+end
+
+local function EnsurePinPool(map)
+    if map.pinPools and not map.pinPools[TEMPLATE] then
+        map.pinPools[TEMPLATE] = NewPinPool(map)
     end
 end
 
 local Provider = CreateFromMixins(MapCanvasDataProviderMixin)
 
 function Provider:RemoveAllData()
-    self:GetMap():RemoveAllPinsByTemplate(TEMPLATE)
+    local map = self:GetMap()
+    EnsurePinPool(map)
+    map:RemoveAllPinsByTemplate(TEMPLATE)
 end
 
 local function Acquire(map, giver, zoneID, x, y, px, py, small)
@@ -180,6 +258,7 @@ function Provider:OnMapChanged()
     self:RefreshAllData()
 end
 
+EnsurePinPool(WorldMapFrame)
 WorldMapFrame:AddDataProvider(Provider)
 
 local function RefreshIfShown()

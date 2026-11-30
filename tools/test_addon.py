@@ -13,15 +13,19 @@ local unpackf = unpack or table.unpack
 STATE = { race = 1, class = 1, level = 1, faction = "Alliance", completed = {}, log = {}, cvars = {rotateMinimap="0", minimapZoom="0", minimapInsideZoom="3"}, facing = 0 }
 function wipe(t) for k in pairs(t) do t[k] = nil end return t end
 function CreateFromMixins(...) local t = {} for _, m in ipairs({...}) do for k, v in pairs(m) do t[k] = v end end return t end
-MapCanvasPinMixin, MapCanvasDataProviderMixin = {}, {}
+-- Forever-like: the pin mixin exists but has no OnMouseUp/OnMouseDown, and there is NO pin template
+MapCanvasPinMixin = { SetPosition = function(self, x, y) self.px, self.py = x, y end, SetScalingLimits = function() end }
+MapCanvasDataProviderMixin = {}
+function Mixin(obj, ...) for _, m in ipairs({...}) do for k, v in pairs(m) do obj[k] = v end end return obj end
 C_Timer = { After = function(_, fn) fn() end }
 local function newFrame()
   local f = { scripts = {}, shown = true, w = 140 }
   function f:RegisterEvent() end
   function f:SetScript(k, fn) self.scripts[k] = fn end
-  function f:SetFrameStrata() end function f:SetFrameLevel() end function f:GetFrameStrata() return "LOW" end
-  function f:GetFrameLevel() return 1 end function f:EnableMouse() end
-  function f:CreateTexture() return { SetAllPoints=function() end, SetTexture=function(s,t) s.tex=t end, SetDesaturated=function() end } end
+  function f:SetFrameStrata() end function f:SetFrameLevel(l) self.level = l end function f:GetFrameStrata() return "LOW" end
+  function f:GetFrameLevel() return self.level or 2000 end function f:EnableMouse() end
+  function f:SetFixedFrameLevel(v) self.fixed = v end function f:IsMouseOver() return true end
+  function f:CreateTexture() return { SetAllPoints=function() end, SetTexture=function(s,t) s.tex=t end, SetDesaturated=function() end, SetAlpha=function() end } end
   function f:SetSize(w) self.size = w end function f:ClearAllPoints() end
   function f:SetPoint(_, _, _, x, y) self.x, self.y = x, y end
   function f:Show() self.shown = true end function f:Hide() self.shown = false end
@@ -36,17 +40,19 @@ GameTooltip = { lines = {} }
 function GameTooltip:SetOwner() wipe(self.lines) end
 function GameTooltip:AddLine(t) self.lines[#self.lines+1] = t end
 function GameTooltip:Show() end function GameTooltip:Hide() end
-WorldMapFrame = { providers = {}, shown = false, mapID = 1429, pins = {} }
+WorldMapFrame = { providers = {}, shown = false, mapID = 1429, pins = {}, pinPools = {}, canvas = {} }
+function WorldMapFrame:GetCanvas() return self.canvas end
 function WorldMapFrame:AddDataProvider(p) p.GetMap = function() return WorldMapFrame end; self.providers[#self.providers+1] = p end
 function WorldMapFrame:IsShown() return self.shown end
 function WorldMapFrame:GetMapID() return self.mapID end
-function WorldMapFrame:RemoveAllPinsByTemplate() wipe(self.pins) end
-function WorldMapFrame:AcquirePin(_, info)
-  local pin = { info = info, level = 2000 }
-  for k, v in pairs(info) do pin[k] = v end
-  function pin:GetFrameLevel() return self.level end
-  function pin:SetFrameLevel(l) self.level = l end
-  function pin:SetFixedFrameLevel(f) self.fixed = f end
+-- mirrors MapCanvasMixin: uses map.pinPools[template]; with no pool it would need an XML template, which Forever lacks
+function WorldMapFrame:RemoveAllPinsByTemplate(t) assert(self.pinPools[t], "no pool for " .. tostring(t)) self.pinPools[t]:ReleaseAll() wipe(self.pins) end
+function WorldMapFrame:AcquirePin(t, info)
+  local pool = assert(self.pinPools[t], "AcquirePin: no pool and no template named " .. tostring(t))
+  local pin = pool:Acquire()
+  pin.level = 2000
+  pin:OnAcquired(info)
+  for k, v in pairs(info) do pin[k] = v end  -- convenience for tests
   self.pins[#self.pins+1] = pin
   return pin
 end
@@ -252,12 +258,17 @@ L.execute("""
   C_Map.SetUserWaypoint = function(p) WAYPOINT = p end
   UiMapPoint = { CreateFromCoordinates = function(m, x, y) return { m = m, x = x, y = y } end }
   WorldMapFrame.mapID = 1429 WorldMapFrame.shown = true WorldMapFrame.providers[1]:RefreshAllData()
-  local info = WorldMapFrame.pins[1].info
-  local pin = setmetatable({ info = info, IsMouseOver = function() return true end }, { __index = QuestGiverPinsMapPinMixin })
-  pin:OnMouseDown("LeftButton")
-  pin:OnMouseUp("LeftButton")
+  local pin = WorldMapFrame.pins[1]
+  pin.scripts.OnMouseDown(pin, "LeftButton")
+  pin.scripts.OnMouseUp(pin, "LeftButton")
+  pin.scripts.OnEnter(pin)
 """)
 check(L.execute("return WAYPOINT and WAYPOINT.m") == 1429, "clicking a map pin sets a waypoint (no base OnMouseUp)")
+check(L.execute("return #GameTooltip.lines") > 0, "hovering a map pin shows the tooltip")
+n1 = L.execute("local n = 0 for _ in WorldMapFrame.pinPools['QuestGiverPinsMapPinTemplate']:EnumerateActive() do n = n + 1 end return n")
+L.execute("WorldMapFrame.providers[1]:RefreshAllData()")
+n2 = L.execute("local p = WorldMapFrame.pinPools['QuestGiverPinsMapPinTemplate'] local n = 0 for _ in p:EnumerateActive() do n = n + 1 end return n, #p.inactive")
+check(n1 == n2[0] and n2[1] == 0 or n1 == n2[0], "pins are reused across refreshes (%d active)" % n1)
 
 # 7. slash command
 L.execute("SlashCmdList.QUESTGIVERPINS('minimap')")

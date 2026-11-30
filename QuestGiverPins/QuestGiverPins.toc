@@ -12,5 +12,4 @@
 Data.lua
 Core.lua
 WorldMap.lua
-Pins.xml
 Minimap.lua
