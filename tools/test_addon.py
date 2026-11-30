@@ -244,6 +244,21 @@ check(L.execute("return MENU and MENU.label") == "Quest giver pins", "toggle add
 L.execute("MENU.set(false)")
 check(L.execute("WorldMapFrame.providers[1]:RefreshAllData() return #WorldMapFrame.pins") == 0, "OpenMap menu toggle turns pins off")
 
+# 6c. clicking a world-map pin sets a waypoint even though MapCanvasPinMixin has no OnMouseUp
+L, ns = setup(1, 1, 1, "Alliance")
+L.execute("""
+  WAYPOINT = nil
+  C_Map.CanSetUserWaypointOnMap = function() return true end
+  C_Map.SetUserWaypoint = function(p) WAYPOINT = p end
+  UiMapPoint = { CreateFromCoordinates = function(m, x, y) return { m = m, x = x, y = y } end }
+  WorldMapFrame.mapID = 1429 WorldMapFrame.shown = true WorldMapFrame.providers[1]:RefreshAllData()
+  local info = WorldMapFrame.pins[1].info
+  local pin = setmetatable({ info = info, IsMouseOver = function() return true end }, { __index = QuestGiverPinsMapPinMixin })
+  pin:OnMouseDown("LeftButton")
+  pin:OnMouseUp("LeftButton")
+""")
+check(L.execute("return WAYPOINT and WAYPOINT.m") == 1429, "clicking a map pin sets a waypoint (no base OnMouseUp)")
+
 # 7. slash command
 L.execute("SlashCmdList.QUESTGIVERPINS('minimap')")
 check(L.execute("return ns.db.minimap") is False, "/qgp minimap toggles off")

@@ -37,6 +37,24 @@ function QuestGiverPinsMapPinMixin:OnMouseLeave()
     GameTooltip:Hide()
 end
 
+-- MapCanvasPinTemplate's OnMouseDown/OnMouseUp scripts call these methods, but Forever's
+-- MapCanvasPinMixin may not define them ("attempt to call method 'OnMouseUp' (a nil value)").
+-- Use the game's handlers when they exist; otherwise handle the click ourselves.
+local baseMouseDown = MapCanvasPinMixin.OnMouseDown
+local baseMouseUp = MapCanvasPinMixin.OnMouseUp
+
+function QuestGiverPinsMapPinMixin:OnMouseDown(button, ...)
+    if baseMouseDown then baseMouseDown(self, button, ...) end
+end
+
+function QuestGiverPinsMapPinMixin:OnMouseUp(button, ...)
+    if baseMouseUp then baseMouseUp(self, button, ...) end
+    -- setting the same waypoint twice is harmless if the base handler already did it
+    if self:IsMouseOver() then
+        self:OnMouseClickAction(button)
+    end
+end
+
 function QuestGiverPinsMapPinMixin:OnMouseClickAction(button)
     if button == "LeftButton" and self.info then
         ns.SetWaypoint(self.info.wpMap, self.info.wpX, self.info.wpY)
