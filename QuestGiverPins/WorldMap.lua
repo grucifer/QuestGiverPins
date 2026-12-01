@@ -101,6 +101,10 @@ local function CreatePin(map)
     pin.Icon = pin:CreateTexture(nil, "ARTWORK")
     pin.Icon:SetAllPoints()
     pin:EnableMouse(true) -- no scripts here: see EnsureScripts
+    -- The map's CheckMouseButtonPassthrough calls SetPassThroughButtons, a protected function that
+    -- is blocked during combat (ADDON_ACTION_BLOCKED) when our refresh started the call. Our pins
+    -- don't need pass-through buttons, so this pin gets a harmless stand-in.
+    pin.SetPassThroughButtons = function() end
     pin:OnLoad()
     return pin
 end

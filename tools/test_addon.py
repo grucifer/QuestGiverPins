@@ -18,11 +18,15 @@ MapCanvasPinMixin = { SetPosition = function(self, x, y) self.px, self.py = x, y
 MapCanvasDataProviderMixin = {}
 function Mixin(obj, ...) for _, m in ipairs({...}) do for k, v in pairs(m) do obj[k] = v end end return obj end
 C_Timer = { After = function(_, fn) fn() end }
+function PROTECTED_SetPassThroughButtons(self)
+  if STATE.combat then error("ADDON_ACTION_BLOCKED: SetPassThroughButtons") end
+end
 local function newFrame()
   local f = { scripts = {}, shown = true, w = 140 }
   function f:RegisterEvent() end
   function f:SetScript(k, fn) self.scripts[k] = fn end
   function f:GetScript(k) return self.scripts[k] end
+  f.SetPassThroughButtons = PROTECTED_SetPassThroughButtons
   function f:HookScript(k, fn) local old = self.scripts[k] self.scripts[k] = function(...) if old then old(...) end fn(...) end end
   function f:SetFrameStrata() end function f:SetFrameLevel(l) self.level = l end function f:GetFrameStrata() return "LOW" end
   function f:GetFrameLevel() return self.level or 2000 end function f:EnableMouse() end
@@ -63,6 +67,12 @@ function WorldMapFrame:AcquirePin(t, info)
     pin:SetScript("OnEnter", MapCanvasPinMixin.OnMouseEnter)
     pin:SetScript("OnLeave", MapCanvasPinMixin.OnMouseLeave)
   end
+  -- MapCanvas_DataProviderBase:CheckMouseButtonPassthrough -> SetPassThroughButtons (protected in combat)
+  if STATE.combat then
+    assert(pin.SetPassThroughButtons and pin.SetPassThroughButtons ~= PROTECTED_SetPassThroughButtons,
+      "ADDON_ACTION_BLOCKED: SetPassThroughButtons")
+  end
+  pin:SetPassThroughButtons("RightButton")
   pin.level = 2000
   pin:OnAcquired(info)
   for k, v in pairs(info) do pin[k] = v end  -- convenience for tests
@@ -303,6 +313,17 @@ L.execute("""
 """)
 check(L.execute("return #GameTooltip.lines") > 0, "tooltip works with base do-nothing scripts")
 check(L.execute("return WAYPOINT and WAYPOINT.m") == 1429, "click works with base do-nothing scripts")
+
+# 6e. opening the map in combat must not call the protected SetPassThroughButtons
+L, ns = setup(1, 1, 1, "Alliance")
+ok_combat = L.execute("""
+  STATE.combat = true
+  InCombatLockdown = function() return true end
+  WorldMapFrame.mapID = 1429 WorldMapFrame.shown = true
+  local ok, err = pcall(function() WorldMapFrame.providers[1]:RefreshAllData() end)
+  return ok and #WorldMapFrame.pins or tostring(err)
+""")
+check(isinstance(ok_combat, int) and ok_combat > 0, "map opened in combat: pins drawn, nothing blocked (%s)" % ok_combat)
 
 # 7. slash command
 L.execute("SlashCmdList.QUESTGIVERPINS('minimap')")
