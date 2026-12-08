@@ -22,7 +22,9 @@ sparse_clone https://github.com/Questie/QuestieDB "$DEST/QuestieDB" \
     /support/Forever/Zones/areaIdToUiMapId.lua /support/Forever/Zones/subZoneToParentZone.lua
 
 sparse_clone https://github.com/Questie/Questie "$DEST/Questie" \
-    /Database/Corrections/QuestieQuestBlacklist.lua
+    /Database/Corrections/QuestieQuestBlacklist.lua \
+    /Database/Corrections/ContentPhases/ContentPhases.lua \
+    /Database/Corrections/ContentPhases/Forever.lua
 
 for d in QuestieDB Questie; do
     echo "$d $(git -C "$DEST/$d" rev-parse --short HEAD): $(du -sh "$DEST/$d" | cut -f1) on disk"
