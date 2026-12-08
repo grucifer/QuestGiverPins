@@ -33,4 +33,4 @@ Gray (trivial) quests are hidden by default.
 | `/qgp reset` | defaults |
 
 ## Data & license
-The quest-giver data (`Data.lua`) was extracted from [QuestieDB](https://github.com/Questie/QuestieDB) (Forever base data plus all Forever corrections) and Questie's quest blacklist, both GPL-3.0. This addon is therefore also GPL-3.0 (see LICENSE.txt). Data snapshot: QuestieDB `4ab6431`, Questie `01bb718`, 4 Nov 2026. Quests that start from dropped items aren't shown, since those have no giver to pin.
+The quest-giver data (`Data.lua`) was extracted from [QuestieDB](https://github.com/Questie/QuestieDB) (Forever base data plus all Forever corrections) and Questie's quest blacklist, both GPL-3.0. This addon is therefore also GPL-3.0 (see LICENSE.txt). Data snapshot: rebuilt daily from the latest QuestieDB and Questie, including Questie's Forever content phases (quests from phases that are not live yet are hidden). Quests that start from dropped items aren't shown, since those have no giver to pin.

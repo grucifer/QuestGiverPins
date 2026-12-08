@@ -215,9 +215,38 @@ QuestieG = LuaTable({"IsForever": True, "IsClassic": True, "IsChinaRegion": Fals
 ContentPhases = LuaTable({"activePhases": LuaTable({"SoM": 5, "SoD": 7, "Anniversary": 6, "MoP": 5, "TBC": 4})})
 modules.update({"Expansions": Exp, "ContentPhases": ContentPhases})
 benv = {"QuestieLoader": QuestieLoader, "Questie": QuestieG}
+
+# Forever content phases (Questie ecd4cce, 8 Dec 2026): quests from phases that aren't live yet are
+# blacklisted by ContentPhases.BlacklistForeverQuestsByPhase. Take the active phase from Questie itself,
+# so the pins follow Questie when it moves Forever to the next phase.
+cp_main = read(f"{QST}/Database/Corrections/ContentPhases/ContentPhases.lua")
+m = re.search(r"activePhases\s*=\s*\{(.*?)\n\}", cp_main, re.S)
+m = m and re.search(r"\bForever\s*=\s*(\d+)", m.group(1))
+if not m:
+    sys.exit("ContentPhases.lua: could not find activePhases.Forever (Questie changed the file layout)")
+ContentPhases["activePhases"]["Forever"] = int(m.group(1))
+# The interpreter doesn't run loops, so read the phase table as data and do the loop here.
+fv_src = read(f"{QST}/Database/Corrections/ContentPhases/Forever.lua")
+m = re.search(r"local\s+questsToBlacklistByPhase\s*=\s*(\{.*?\n\})", fv_src, re.S)
+if not m:
+    sys.exit("ContentPhases/Forever.lua: could not find questsToBlacklistByPhase (Questie changed the file layout)")
+forever_phases = eval_expr(m.group(1))
+def blacklist_forever_by_phase(bl, phase):
+    for p in range(int(phase) + 1, len(seq(forever_phases)) + 1):
+        for q, v in (forever_phases.get(p) or {}).items():
+            if v:
+                bl[q] = True
+    return bl
+ContentPhases["BlacklistForeverQuestsByPhase"] = blacklist_forever_by_phase
+print("Forever content phase:", ContentPhases["activePhases"]["Forever"], "of", len(seq(forever_phases)))
+
 it = Interp(benv)
 it.run_file(bl_src)
 blacklist = it.call("QuestieQuestBlacklist:Load")[1]
+if blacklist is None:
+    for w in it.warnings:
+        print("blacklist warn", w[:200])
+    sys.exit("QuestieQuestBlacklist:Load() returned nothing; Questie's blacklist needs something this extractor doesn't provide (see warnings above)")
 hidden = {int(q) for q, v in blacklist.items() if v not in (None, False)}
 qbl = modules["QuestieQuestBlacklist"]
 for extra in ("InvasionQuests", "AQWarEffortQuests"):
