@@ -197,6 +197,22 @@ local function OpenMapStitched()
     return api and api.IsStitched and api.IsStitched() and api or nil
 end
 
+local ICONS_ABOVE = 5  -- OpenMap's own icons (townsfolk, flight masters ...) use up to this many levels over its icon layer
+
+-- The level our pins go above: OpenMap's art top, and (OpenMap v0.8.19+) its own icon layer, as Questie's
+-- quest icons do. nil while OpenMap hasn't built its art yet.
+local function LiftTop(api)
+    local top = api.ArtTopLevel and api.ArtTopLevel()
+    local fl = WorldMapFrame.GetPinFrameLevelsManager and WorldMapFrame:GetPinFrameLevelsManager()
+    if fl and fl.GetValidFrameLevel then
+        local ok, icons = pcall(fl.GetValidFrameLevel, fl, "PIN_FRAME_LEVEL_OPENMAP_ICONS")
+        if ok and type(icons) == "number" and icons > 0 then
+            top = math.max(top or 0, icons + ICONS_ABOVE)
+        end
+    end
+    return top
+end
+
 local function Lift(pin, top)
     if not (pin and top) or InCombatLockdown() then return end
     if pin:GetFrameLevel() > top then return end
@@ -219,7 +235,8 @@ local function AddStitchedPins(map, api, hostID)
         if not u then return end
         cu, cv, half = u, v, VIEW_NEAR * 0.5 / math.max(zoom or 1, 1)
     end
-    local top = api.ArtTopLevel and api.ArtTopLevel()
+    local top = LiftTop(api)
+    local placed = 0
 
     for zoneID, list in pairs(ns.pins) do
         for i = 1, #list, 3 do
@@ -231,12 +248,29 @@ local function AddStitchedPins(map, api, hostID)
                 if keep then
                     local px, py = api.MapFromWorld(hostID, u, v)
                     if px and (onContinent or (px >= -NEAR and px <= 1 + NEAR and py >= -NEAR and py <= 1 + NEAR)) then
-                        Lift(Acquire(map, list[i], zoneID, x, y, px, py, onContinent), top)
+                        local pin = Acquire(map, list[i], zoneID, x, y, px, py, onContinent)
+                        if pin then
+                            placed = placed + 1
+                            Lift(pin, top)
+                        end
                     end
                 end
             end
         end
     end
+    ns.lastDraw = { stitched = true, host = hostID, continent = onContinent and true or false, placed = placed, top = top }
+    -- OpenMap builds its art in the background after login: until then there's no level to lift to
+    if not top and placed > 0 then ns.RefreshSoon(1) end
+end
+
+-- Lift our shown pins again (if anything put them back under OpenMap's art or icons)
+local function ReLift()
+    local api = OpenMapStitched()
+    local pool = WorldMapFrame.pinPools and WorldMapFrame.pinPools[TEMPLATE]
+    if not (api and pool and WorldMapFrame:IsShown()) then return end
+    local top = LiftTop(api)
+    if not top then return end
+    for pin in pool:EnumerateActive() do Lift(pin, top) end
 end
 
 ---------------------------------------------------------------------------
@@ -253,6 +287,7 @@ function Provider:RefreshAllData()
         AddStitchedPins(map, api, mapID)
         return
     end
+    ns.lastDraw = { stitched = false, host = mapID, placed = ns.pins[mapID] and #ns.pins[mapID] / 3 or 0 }
 
     if ns.pins[mapID] then
         AddZonePins(map, mapID, nil)
@@ -286,6 +321,19 @@ local function RefreshIfShown()
 end
 table.insert(ns.listeners, RefreshIfShown)
 
+-- one refresh a little later (however many ask meanwhile): lets OpenMap finish switching to its map first
+local refreshQueued = false
+function ns.RefreshSoon(delay)
+    if refreshQueued then return end
+    refreshQueued = true
+    C_Timer.After(delay or 0, function()
+        refreshQueued = false
+        RefreshIfShown()
+    end)
+end
+-- the map just opened: draw again on the next frame, after OpenMap has set itself up for this opening
+WorldMapFrame:HookScript("OnShow", function() if _G.OpenMapAPI then ns.RefreshSoon(0) end end)
+
 -- OpenMap: redraw as the stitched view moves (it sends this a few times a second at most) or switches,
 -- and add an on/off switch to OpenMap's own map menu.
 local function HookOpenMap()
@@ -293,12 +341,16 @@ local function HookOpenMap()
     if not api or ns.openMapHooked then return end
     ns.openMapHooked = true
     if api.RegisterCallback then
-        api.RegisterCallback(ns, "OpenMap_StitchedChanged", RefreshIfShown)
+        api.RegisterCallback(ns, "OpenMap_StitchedChanged", function() ns.RefreshSoon(0) end)
+        -- (OpenMapAPI v6+) which of OpenMap's maps is on screen changed: draw for it
+        api.RegisterCallback(ns, "OpenMap_Showing", function() ns.RefreshSoon(0) end)
         api.RegisterCallback(ns, "OpenMap_ViewChanged", function()
             local mapID = WorldMapFrame:IsShown() and WorldMapFrame:GetMapID()
             local info = mapID and C_Map.GetMapInfo(mapID)
             if info and Enum and Enum.UIMapType and info.mapType == Enum.UIMapType.Continent then
                 Provider:RefreshAllData()
+            else
+                ReLift()
             end
         end)
     end
@@ -326,3 +378,42 @@ ev:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_LOGIN" then HookOpenMap() end
     if OpenMapStitched() then RefreshIfShown() end
 end)
+
+-- /qgp debug: what the world map side sees right now
+function ns.MapDebug()
+    local p = function(...) print("|cffffd100QGP debug:|r " .. string.format(...)) end
+    local api = _G.OpenMapAPI
+    p("world map pins setting: %s; map open: %s; map id: %s", tostring(ns.db and ns.db.worldMap),
+        tostring(WorldMapFrame:IsShown()), tostring(WorldMapFrame:GetMapID()))
+    if api then
+        p("OpenMap API v%s.%s; stitched: %s; showing: %s; art top: %s; lift to: %s",
+            tostring(api.major), tostring(api.version), tostring(api.IsStitched and api.IsStitched()),
+            tostring(api.Showing and api.Showing()), tostring(api.ArtTopLevel and api.ArtTopLevel()),
+            tostring(LiftTop(api)))
+    else
+        p("OpenMap: not loaded")
+    end
+    local d = ns.lastDraw
+    if d then
+        p("last draw: %s map %s%s, %d pins placed, lifted to %s", d.stitched and "stitched" or "Blizzard",
+            tostring(d.host), d.continent and " (continent)" or "", d.placed or 0, tostring(d.top))
+    else
+        p("last draw: none yet (open the map)")
+    end
+    local pool = WorldMapFrame.pinPools and WorldMapFrame.pinPools[TEMPLATE]
+    if pool then
+        local n, shown, low, minL, maxL = 0, 0, 0, nil, nil
+        local top = api and LiftTop(api)
+        for pin in pool:EnumerateActive() do
+            n = n + 1
+            if pin:IsShown() and (pin:GetAlpha() or 1) > 0 then shown = shown + 1 end
+            local l = pin:GetFrameLevel()
+            minL, maxL = math.min(minL or l, l), math.max(maxL or l, l)
+            if top and l <= top then low = low + 1 end
+        end
+        p("pins on the map: %d (%d visible), frame levels %s-%s, %d under OpenMap's layers", n, shown,
+            tostring(minL), tostring(maxL), low)
+    else
+        p("no pin pool on the world map")
+    end
+end

@@ -405,6 +405,8 @@ SlashCmdList.QUESTGIVERPINS = function(msg)
         else
             Print("usage: /qgp " .. cmd .. " <0.5 - 3>")
         end
+    elseif cmd == "debug" then
+        if ns.MapDebug then ns.MapDebug() end
     elseif cmd == "reset" then
         for k, v in pairs(defaults) do ns.db[k] = v end
         Print("settings reset")
@@ -417,5 +419,6 @@ SlashCmdList.QUESTGIVERPINS = function(msg)
         print(("  /qgp scale <n>  - world map icon size (%.1f)"):format(ns.db.mapScale))
         print(("  /qgp minimapscale <n>  - minimap icon size (%.1f)"):format(ns.db.minimapScale))
         print("  /qgp reset  - restore defaults")
+        print("  /qgp debug  - show what the world map pins see (open the map first)")
     end
 end

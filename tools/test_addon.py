@@ -35,6 +35,7 @@ local function newFrame()
   function f:SetSize(w) self.size = w end function f:ClearAllPoints() end
   function f:SetPoint(_, _, _, x, y) self.x, self.y = x, y end
   function f:Show() self.shown = true end function f:Hide() self.shown = false end
+  function f:GetAlpha() return 1 end
   function f:IsShown() return self.shown end function f:IsVisible() return true end
   function f:GetWidth() return self.w end
   function f:GetZoom() return 0 end
@@ -46,7 +47,13 @@ GameTooltip = { lines = {} }
 function GameTooltip:SetOwner() wipe(self.lines) end
 function GameTooltip:AddLine(t) self.lines[#self.lines+1] = t end
 function GameTooltip:Show() end function GameTooltip:Hide() end
-WorldMapFrame = { providers = {}, shown = false, mapID = 1429, pins = {}, pinPools = {}, canvas = {} }
+WorldMapFrame = { providers = {}, shown = false, mapID = 1429, pins = {}, pinPools = {}, canvas = {}, scripts = {} }
+function WorldMapFrame:HookScript(k, fn) local old = self.scripts[k] self.scripts[k] = function(...) if old then old(...) end fn(...) end end
+FRAME_LEVELS = {}
+function WorldMapFrame:GetPinFrameLevelsManager()
+  return { GetValidFrameLevel = function(_, name) return assert(FRAME_LEVELS[name], "unknown frame level " .. tostring(name)) end }
+end
+-- C_Timer.After runs at once in tests
 function WorldMapFrame:GetCanvas() return self.canvas end
 function WorldMapFrame:AddDataProvider(p) p.GetMap = function() return WorldMapFrame end; self.providers[#self.providers+1] = p end
 function WorldMapFrame:IsShown() return self.shown end
@@ -250,8 +257,10 @@ L.execute("""
     GetView = function() return 0.55, 0.75, 4 end,
     WorldFromMap = function(m, x, y) local b = boxes[m] if b then return b[1] + x * 0.1, b[2] + y * 0.1 end end,
     MapFromWorld = function(m, u, v) local b = boxes[m] or {0, 0} local w = (m == 1415) and 1 or 0.1 return (u - b[1]) / w, (v - b[2]) / w end,
-    RegisterCallback = function() end,
+    RegisterCallback = function(owner, ev, fn) OM_CB = OM_CB or {} OM_CB[ev] = fn end,
     RegisterMenuToggle = function(owner, spec) MENU = spec end,
+    Showing = function() return "stitched" end,
+    major = 1, version = 7,
   }
   boxes[1415] = {0, 0}
 """)
@@ -272,6 +281,36 @@ check(res2[0] > 0 and res2[1], "continent view near Elwynn shows pins (%d)" % re
 check(L.execute("return MENU and MENU.label") == "Quest giver pins", "toggle added to OpenMap's menu")
 L.execute("MENU.set(false)")
 check(L.execute("WorldMapFrame.providers[1]:RefreshAllData() return #WorldMapFrame.pins") == 0, "OpenMap menu toggle turns pins off")
+
+# 6f. OpenMap v0.8.19: pins above its own icon layer, redraw on OpenMap_Showing, re-lift if lowered, /qgp debug
+res = L.execute("""
+  MENU.set(true)
+  FRAME_LEVELS.PIN_FRAME_LEVEL_OPENMAP_ICONS = 6000      -- OpenMap's icons above its art (art top 5000)
+  WorldMapFrame.mapID = 1429 WorldMapFrame.shown = true
+  wipe(WorldMapFrame.pins)
+  OM_CB.OpenMap_Showing("stitched")                      -- map came on screen
+  local n, low = #WorldMapFrame.pins, 0
+  for _, p in ipairs(WorldMapFrame.pins) do if p.level <= 6005 then low = low + 1 end end
+  -- something drops a pin back under the art; a view change lifts it again
+  local p1 = WorldMapFrame.pins[1]
+  p1.level = 2001
+  OM_CB.OpenMap_ViewChanged(0.5, 0.75, 4)
+  local relifted = p1.level > 6005
+  local out = {}
+  local oldprint = print
+  print = function(s) out[#out+1] = s end
+  SlashCmdList.QUESTGIVERPINS("debug")
+  print = oldprint
+  return n, low, relifted, table.concat(out, " | ")
+""")
+print("  OpenMap v0.8.19 sim: pins, under icon layer, re-lifted =", res[0], res[1], res[2])
+print("  /qgp debug ->", res[3][:400])
+check(res[0] > 0 and res[1] == 0, "OpenMap_Showing redraws pins above OpenMap's icon layer")
+check(res[2], "a pin pushed back under the art is lifted again on the next view change")
+check("pins on the map" in res[3] and "stitched: true" in res[3], "/qgp debug reports the map state")
+# opening the map triggers a redraw a frame later
+cnt = L.execute("""wipe(WorldMapFrame.pins) WorldMapFrame.scripts.OnShow(WorldMapFrame) return #WorldMapFrame.pins""")
+check(cnt > 0, "opening the map redraws pins after OpenMap sets up (%d)" % cnt)
 
 # 6c. clicking a world-map pin sets a waypoint even though MapCanvasPinMixin has no OnMouseUp
 L, ns = setup(1, 1, 1, "Alliance")
