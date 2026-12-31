@@ -11,6 +11,7 @@ local defaults = {
     continent = false,   -- also draw pins on continent maps
     minimap = true,      -- pins on the minimap
     lowLevel = false,    -- show quests that are gray (trivial) for you
+    foreverTint = true,  -- with ForeverQuestTint: teal gradient on the ! of givers with quests new to Forever
     events = false,      -- show holiday/event quests
     repeatable = true,   -- show repeatable and daily quests
     mapScale = 1.0,
@@ -272,6 +273,7 @@ function ns.ShowTooltip(owner, giverIndex, showClickHint)
             if c then r, g, b = c.r, c.g, c.b end
         end
         local tag = (q[DAILY] and " (Daily)") or (q[REPEATABLE] and " (Repeatable)") or ""
+        if ns.IsForeverQuest(qid) then tag = tag .. " |cff5fd7d7(Forever)|r" end
         GameTooltip:AddLine("[" .. lvl .. "] " .. q[NAME] .. tag, r, g, b)
     end
     if showClickHint then
@@ -280,16 +282,98 @@ function ns.ShowTooltip(owner, giverIndex, showClickHint)
     GameTooltip:Show()
 end
 
+---------------------------------------------------------------------------
+-- ForeverQuestTint integration (its public ForeverQuestTintAPI, v1): quests that weren't in original Classic
+-- get its teal gradient on their !, drawn the way it draws Questie's icons. Asked when drawing, never cached,
+-- since its settings can change at any time.
+---------------------------------------------------------------------------
+local function TintAPI()
+    local api = _G.ForeverQuestTintAPI
+    if type(api) ~= "table" or (api.version or 0) < 1 or type(api.IsMarked) ~= "function" then return nil end
+    return api
+end
+
+-- Is this quest new to Forever (per ForeverQuestTint)? nil when that addon isn't there.
+function ns.IsForeverQuest(questID)
+    local api = TintAPI()
+    if not api then return nil end
+    local ok, marked = pcall(api.IsMarked, questID)
+    return ok and marked or false
+end
+
+-- Should map/minimap icons be tinted at all right now?
+function ns.TintActive()
+    local api = TintAPI()
+    if not (api and ns.db and ns.db.foreverTint) then return false end
+    if type(api.IconTintEnabled) == "function" then
+        local ok, on = pcall(api.IconTintEnabled)
+        if ok and not on then return false end
+    end
+    return true
+end
+
+local TINT_SOLID, TINT_FADE = 0.45, 0.75 -- ForeverQuestTint's defaults, if its IconShape isn't there
+
+-- Draw (or hide) the gradient over icon texture `tex` of `owner`: a desaturated copy of the icon in the tint colour,
+-- solid over the bottom `solid` of its height and fading out by `fade`. Redrawn only when something changed, since
+-- the minimap redraws its pins many times a second.
+function ns.ApplyForeverTint(owner, tex, show, file, height, alpha, layer)
+    local lo, hi = owner.qgpTintLo, owner.qgpTintHi
+    if not (show and file and height and height > 0) then
+        if lo then lo:Hide() hi:Hide() end
+        owner.qgpTintKey = nil
+        return
+    end
+    local api = TintAPI()
+    local r, g, b = 0.3, 0.85, 0.85
+    if api and type(api.IconColour) == "function" then
+        local ok, cr, cg, cb = pcall(api.IconColour)
+        if ok and cr then r, g, b = cr, cg, cb end
+    end
+    local solid, fade = TINT_SOLID, TINT_FADE
+    if api and type(api.IconShape) == "function" then
+        local ok, s1, f1 = pcall(api.IconShape)
+        if ok and s1 and f1 then solid, fade = s1, f1 end
+    end
+    local key = table.concat({ file, height, alpha, layer, r, g, b, solid, fade }, ":")
+    if owner.qgpTintKey == key and lo and lo:IsShown() then return end
+    owner.qgpTintKey = key
+    if not lo then
+        lo = owner:CreateTexture(nil, layer, nil, 1)
+        hi = owner:CreateTexture(nil, layer, nil, 1)
+        owner.qgpTintLo, owner.qgpTintHi = lo, hi
+    end
+    local low, top, clear = CreateColor(r, g, b, alpha), CreateColor(r, g, b, alpha), CreateColor(r, g, b, 0)
+    -- a horizontal slice of the icon, `from`..`to` of the way up, with the matching part of the texture
+    local function slice(piece, from, to, cLow, cHigh)
+        piece:SetDrawLayer(layer, 1)
+        piece:ClearAllPoints()
+        piece:SetPoint("BOTTOMLEFT", tex, "BOTTOMLEFT", 0, height * from)
+        piece:SetPoint("BOTTOMRIGHT", tex, "BOTTOMRIGHT", 0, height * from)
+        piece:SetHeight(height * (to - from))
+        piece:SetTexture(file)
+        piece:SetTexCoord(0, 1, 1 - to, 1 - from)
+        piece:SetDesaturated(true)
+        piece:SetGradient("VERTICAL", cLow, cHigh)
+        piece:Show()
+    end
+    slice(lo, 0, solid, low, top)
+    slice(hi, solid, fade, top, clear)
+end
+
+-- icon file, all quests gray?, any quest new to Forever (and tint on, and not a blue repeatable icon)?
 function ns.IconFor(giverIndex)
     local avail = ns.GetAvailable(giverIndex)
     if not avail then return nil end
-    local allRepeat, allTrivial = true, true
+    local allRepeat, allTrivial, forever = true, true, false
+    local tint = ns.TintActive()
     for _, qid in ipairs(avail) do
         local q = ns.quests[qid]
         if not (q[REPEATABLE] or q[DAILY]) then allRepeat = false end
         if not ns.IsTrivial(q) then allTrivial = false end
+        if tint and not forever and ns.IsForeverQuest(qid) then forever = true end
     end
-    return allRepeat and ns.ICON_REPEATABLE or ns.ICON_AVAILABLE, allTrivial
+    return allRepeat and ns.ICON_REPEATABLE or ns.ICON_AVAILABLE, allTrivial, forever and not allRepeat
 end
 
 function ns.SetWaypoint(uiMapID, x, y)
@@ -379,6 +463,7 @@ local toggles = {
     minimap = { "minimap", "minimap pins" },
     continent = { "continent", "pins on continent maps" },
     lowlevel = { "lowLevel", "low-level (gray) quests" },
+    tint = { "foreverTint", "teal tint on new-to-Forever quests (needs ForeverQuestTint)" },
     events = { "events", "holiday/event quests" },
     repeatable = { "repeatable", "repeatable/daily quests" },
 }

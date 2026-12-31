@@ -5,7 +5,7 @@
 ## Version: 1.0.202612301701
 ## Category: Quests
 ## IconTexture: Interface\GossipFrame\AvailableQuestIcon
-## OptionalDeps: OpenMap
+## OptionalDeps: OpenMap, ForeverQuestTint
 ## SavedVariables: QuestGiverPinsDB
 ## X-License: GPL-3.0 (quest data derived from Questie / QuestieDB)
 

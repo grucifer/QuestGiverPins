@@ -123,7 +123,7 @@ Place = function()
             if e[1] == inst then
                 local dx, dy = e[2] - pwx, e[3] - pwy
                 if dx * dx + dy * dy <= radiusYards * radiusYards * 1.2 then
-                    local icon, trivial = ns.IconFor(e[4])
+                    local icon, trivial, forever = ns.IconFor(e[4])
                     if icon then
                         local east = dx * eX + dy * eY
                         local north = dx * nX + dy * nY
@@ -139,6 +139,7 @@ Place = function()
                             p:SetSize(size, size)
                             p.icon:SetTexture(icon)
                             p.icon:SetDesaturated(trivial and true or false)
+                            ns.ApplyForeverTint(p, p.icon, forever, icon, size, 1, "OVERLAY")
                             p:ClearAllPoints()
                             p:SetPoint("CENTER", Minimap, "CENTER", sx, sy)
                             p:Show()

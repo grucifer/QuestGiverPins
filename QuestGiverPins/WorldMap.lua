@@ -31,6 +31,7 @@ function PinMixin:OnAcquired(info)
     self.Icon:SetTexture(info.icon)
     self.Icon:SetDesaturated(info.trivial and true or false)
     self.Icon:SetAlpha(info.trivial and 0.7 or 1)
+    ns.ApplyForeverTint(self, self.Icon, info.forever, info.icon, size, info.trivial and 0.7 or 1, "ARTWORK")
     self:SetPosition(info.x, info.y)
 end
 
@@ -164,10 +165,10 @@ function Provider:RemoveAllData()
 end
 
 local function Acquire(map, giver, zoneID, x, y, px, py, small)
-    local icon, trivial = ns.IconFor(giver)
+    local icon, trivial, forever = ns.IconFor(giver)
     if not icon then return end
     return map:AcquirePin(TEMPLATE, {
-        giver = giver, icon = icon, trivial = trivial, small = small,
+        giver = giver, icon = icon, trivial = trivial, forever = forever, small = small,
         x = px, y = py, wpMap = zoneID, wpX = x, wpY = y,
     })
 end

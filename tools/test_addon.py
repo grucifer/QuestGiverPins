@@ -11,6 +11,7 @@ ns = {}
 local unpackf = unpack or table.unpack
 -- ---- stubs ----
 STATE = { race = 1, class = 1, level = 1, faction = "Alliance", completed = {}, log = {}, cvars = {rotateMinimap="0", minimapZoom="0", minimapInsideZoom="3"}, facing = 0 }
+function CreateColor(r, g, b, a) return { r = r, g = g, b = b, a = a } end
 function wipe(t) for k in pairs(t) do t[k] = nil end return t end
 function CreateFromMixins(...) local t = {} for _, m in ipairs({...}) do for k, v in pairs(m) do t[k] = v end end return t end
 -- Forever-like: the pin mixin exists but has no OnMouseUp/OnMouseDown, and there is NO pin template
@@ -31,7 +32,17 @@ local function newFrame()
   function f:SetFrameStrata() end function f:SetFrameLevel(l) self.level = l end function f:GetFrameStrata() return "LOW" end
   function f:GetFrameLevel() return self.level or 2000 end function f:EnableMouse() end
   function f:SetFixedFrameLevel(v) self.fixed = v end function f:IsMouseOver() return true end
-  function f:CreateTexture() return { SetAllPoints=function() end, SetTexture=function(s,t) s.tex=t end, SetDesaturated=function() end, SetAlpha=function() end } end
+  function f:CreateTexture(_, layer)
+    local tx = { layer = layer, shown = true }
+    function tx:SetTexture(v) self.tex = v end
+    function tx:SetGradient(_, lo, hi) self.grad = { lo, hi } end
+    function tx:Show() self.shown = true end
+    function tx:Hide() self.shown = false end
+    function tx:IsShown() return self.shown end
+    function tx:SetHeight(h) self.h = h end
+    function tx:SetTexCoord(...) self.tc = { ... } end
+    return setmetatable(tx, { __index = function() return function() end end })  -- other methods: no-ops
+  end
   function f:SetSize(w) self.size = w end function f:ClearAllPoints() end
   function f:SetPoint(_, _, _, x, y) self.x, self.y = x, y end
   function f:Show() self.shown = true end function f:Hide() self.shown = false end
@@ -311,6 +322,61 @@ check("pins on the map" in res[3] and "stitched: true" in res[3], "/qgp debug re
 # opening the map triggers a redraw a frame later
 cnt = L.execute("""wipe(WorldMapFrame.pins) WorldMapFrame.scripts.OnShow(WorldMapFrame) return #WorldMapFrame.pins""")
 check(cnt > 0, "opening the map redraws pins after OpenMap sets up (%d)" % cnt)
+
+# 6g. ForeverQuestTint: teal gradient on givers offering a quest new to Forever
+L, ns = setup(1, 1, 1, "Alliance")
+res = L.execute("""
+  FQT_ON = true
+  ForeverQuestTintAPI = { version = 1,
+    IsMarked = function(id) return id == 783 end,                 -- pretend "A Threat Within" is new to Forever
+    IconTintEnabled = function() return FQT_ON end,
+    IconColour = function() return 0.2, 0.9, 0.85 end,
+    IconShape = function() return 0.45, 0.75 end }
+  ns.NotifyChanged()
+  WorldMapFrame.mapID = 1429 WorldMapFrame.shown = true WorldMapFrame.providers[1]:RefreshAllData()
+  local tinted, plain, tintedName = 0, 0, nil
+  for _, p in ipairs(WorldMapFrame.pins) do
+    if p.qgpTintLo and p.qgpTintLo.shown then
+      tinted = tinted + 1 tintedName = ns.givers[p.info.giver][1]
+      assert(p.qgpTintLo.grad[1].g == 0.9 and p.qgpTintHi.grad[2].a == 0, "gradient colour/shape")
+      assert(math.abs(p.qgpTintLo.h - 16 * 0.45) < 1e-6, "solid part 45% of the icon")
+    else plain = plain + 1 end
+  end
+  -- tooltip marks the Forever quest
+  local pin for _, p in ipairs(WorldMapFrame.pins) do if p.qgpTintLo and p.qgpTintLo.shown then pin = p end end
+  ns.ShowTooltip({}, pin.info.giver, true)
+  local tip = table.concat(GameTooltip.lines, " / ")
+  -- ForeverQuestTint's own map-icon option off -> no tint
+  FQT_ON = false ns.NotifyChanged()
+  local after = 0
+  for _, p in ipairs(WorldMapFrame.pins) do if p.qgpTintLo and p.qgpTintLo.shown then after = after + 1 end end
+  -- our own toggle
+  FQT_ON = true SlashCmdList.QUESTGIVERPINS("tint")
+  local afterOurs = 0
+  for _, p in ipairs(WorldMapFrame.pins) do if p.qgpTintLo and p.qgpTintLo.shown then afterOurs = afterOurs + 1 end end
+  SlashCmdList.QUESTGIVERPINS("tint")
+  return tinted, plain, tintedName, tip, after, afterOurs
+""")
+print("  FQT tint: tinted, plain, giver, tooltip, after FQT option off, after /qgp tint =", res[0], res[1], res[2], "|", res[3][:120], "|", res[4], res[5])
+check(res[0] == 1 and res[1] > 0, "only the giver with a Forever quest gets the teal gradient")
+check("(Forever)" in res[3], "tooltip marks the Forever quest")
+check(res[4] == 0, "ForeverQuestTint's map-icon option off removes the tint")
+check(res[5] == 0, "/qgp tint turns the tint off")
+# minimap pin for the same giver is tinted too
+L.execute("""
+  local gx, gy
+  local list = ns.pins[1429]
+  for i = 1, #list, 3 do
+    for _, q in ipairs(ns.GetAvailable(list[i]) or {}) do if q == 783 then gx, gy = list[i+1], list[i+2] end end
+  end
+  STATE.map = 1429 STATE.px = gx STATE.py = gy
+  for _, f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f, 1) end end
+""")
+mm = L.execute("""local n = 0 for _, f in ipairs(FRAMES) do if f.giver and f.shown and f.qgpTintLo and f.qgpTintLo.shown then n = n + 1 end end return n""")
+check(mm >= 1, "minimap pin of that giver is tinted (%d)" % mm)
+# without ForeverQuestTint installed nothing changes
+L.execute("ForeverQuestTintAPI = nil ns.NotifyChanged()")
+check(L.execute("local n = 0 for _, p in ipairs(WorldMapFrame.pins) do if p.qgpTintLo and p.qgpTintLo.shown then n = n + 1 end end return n") == 0, "no ForeverQuestTint: no tint, no errors")
 
 # 6c. clicking a world-map pin sets a waypoint even though MapCanvasPinMixin has no OnMouseUp
 L, ns = setup(1, 1, 1, "Alliance")
