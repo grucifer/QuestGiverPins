@@ -360,7 +360,7 @@ res = L.execute("""
 print("  FQT tint: tinted, plain, giver, tooltip, after FQT option off, after /qgp tint =", res[0], res[1], res[2], "|", res[3][:120], "|", res[4], res[5])
 check(res[0] == 1 and res[1] > 0, "only the giver with a Forever quest gets the teal gradient")
 check("(Forever)" in res[3], "tooltip marks the Forever quest")
-check(res[4] == 0, "ForeverQuestTint's map-icon option off removes the tint")
+check(res[4] == 1, "ForeverQuestTint's own map-icon option off leaves our tint on (user's setup)")
 check(res[5] == 0, "/qgp tint turns the tint off")
 # minimap pin for the same giver is tinted too
 L.execute("""

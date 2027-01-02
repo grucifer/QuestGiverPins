@@ -301,15 +301,10 @@ function ns.IsForeverQuest(questID)
     return ok and marked or false
 end
 
--- Should map/minimap icons be tinted at all right now?
+-- Should map/minimap icons be tinted at all right now? Our own /qgp tint switch only: ForeverQuestTint's
+-- "Tint the ! and ? map icons" option is about its own (and Questie's) icons, so it doesn't turn ours off.
 function ns.TintActive()
-    local api = TintAPI()
-    if not (api and ns.db and ns.db.foreverTint) then return false end
-    if type(api.IconTintEnabled) == "function" then
-        local ok, on = pcall(api.IconTintEnabled)
-        if ok and not on then return false end
-    end
-    return true
+    return TintAPI() ~= nil and ns.db ~= nil and ns.db.foreverTint and true or false
 end
 
 local TINT_SOLID, TINT_FADE = 0.45, 0.75 -- ForeverQuestTint's defaults, if its IconShape isn't there
